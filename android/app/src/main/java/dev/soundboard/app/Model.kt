@@ -58,6 +58,7 @@ data class AppSettings(
     val playOnTouchDown: Boolean = false,
     val haptics: Boolean = true,
     val keepScreenOn: Boolean = false,
+    val lowLatency: Boolean = true,
 )
 
 val PALETTE: List<Long> = listOf(

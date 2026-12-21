@@ -126,6 +126,7 @@ class Repository(private val ctx: Context) {
         playOnTouchDown = prefs.getBoolean("touchDown", false),
         haptics = prefs.getBoolean("haptics", true),
         keepScreenOn = prefs.getBoolean("screenOn", false),
+        lowLatency = prefs.getBoolean("lowLatency", true),
     )
 
     fun saveSettings(s: AppSettings) {
@@ -138,6 +139,7 @@ class Repository(private val ctx: Context) {
             .putBoolean("touchDown", s.playOnTouchDown)
             .putBoolean("haptics", s.haptics)
             .putBoolean("screenOn", s.keepScreenOn)
+            .putBoolean("lowLatency", s.lowLatency)
             .apply()
     }
 

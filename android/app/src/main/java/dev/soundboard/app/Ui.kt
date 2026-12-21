@@ -2,6 +2,13 @@
 
 package dev.soundboard.app
 
+import java.util.Locale
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
@@ -805,6 +812,11 @@ private fun SettingsPanel(vm: Store, settings: AppSettings, sounds: List<Sound>)
         SwitchRow("Play on touch", "Starts the instant you touch a pad. Scrolling the board may trigger sounds.", settings.playOnTouchDown) { v ->
             set { it.copy(playOnTouchDown = v) }
         }
+        SwitchRow(
+            "Low-latency audio",
+            "Plays sounds under a minute long straight from memory, so they start the moment you press. Turn off if sounds crackle or cut out.",
+            settings.lowLatency,
+        ) { v -> set { it.copy(lowLatency = v) } }
         SwitchRow("Vibrate on tap", "Uses your phone's touch feedback setting", settings.haptics) { v -> set { it.copy(haptics = v) } }
         SwitchRow("Keep screen on", "While the board is open", settings.keepScreenOn) { v -> set { it.copy(keepScreenOn = v) } }
 
@@ -846,19 +858,23 @@ private fun TrimEditor(vm: Store, sound: Sound, onChange: (Long, Long) -> Unit) 
         Text("This sound is too short to trim.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
-    var peaks by remember(sound.id) { mutableStateOf<FloatArray?>(null) }
+    var analysis by remember(sound.id) { mutableStateOf<Analysis?>(null) }
     var loading by remember(sound.id) { mutableStateOf(true) }
     LaunchedEffect(sound.id) {
-        peaks = vm.peaks(sound)
+        analysis = vm.analysis(sound)
         loading = false
     }
     var range by remember(sound.id) {
         mutableStateOf(sound.playStartMs.toFloat()..sound.playEndMs.toFloat())
     }
+    fun set(from: Float, to: Float) {
+        range = from.coerceIn(0f, dur - MIN_CLIP_MS)..to.coerceIn(from + MIN_CLIP_MS, dur)
+        onChange(range.start.toLong(), if (range.endInclusive >= dur) 0 else range.endInclusive.toLong())
+    }
     val trimmed = range.start > 0f || range.endInclusive < dur
 
     Waveform(
-        peaks = peaks,
+        peaks = analysis?.peaks,
         loading = loading,
         from = range.start / dur,
         to = range.endInclusive / dur,
@@ -872,23 +888,95 @@ private fun TrimEditor(vm: Store, sound: Sound, onChange: (Long, Long) -> Unit) 
             if (b - a < MIN_CLIP_MS) {
                 if (a != range.start) a = b - MIN_CLIP_MS else b = a + MIN_CLIP_MS
             }
-            range = a.coerceAtLeast(0f)..b.coerceAtMost(dur)
-            onChange(range.start.toLong(), if (range.endInclusive >= dur) 0 else range.endInclusive.toLong())
+            set(a.coerceAtLeast(0f), b.coerceAtMost(dur))
         },
         valueRange = 0f..dur,
     )
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-        Column(Modifier.weight(1f)) {
-            Text("Start ${secs(range.start)} · End ${secs(range.endInclusive)}", style = MaterialTheme.typography.bodySmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
+        SecondsField("Start", range.start, 0f, range.endInclusive - MIN_CLIP_MS, Modifier.weight(1f)) { set(it, range.endInclusive) }
+        SecondsField("End", range.endInclusive, range.start + MIN_CLIP_MS, dur, Modifier.weight(1f)) { set(range.start, it) }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+        Text(
+            "Plays ${secs(range.endInclusive - range.start)} of ${secs(dur)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = { set(0f, dur) }, enabled = trimmed) { Text("Reset") }
+    }
+
+    // Offer to cut silence at either end: silence at the start sounds like a slow pad.
+    val a = analysis ?: return
+    val lead = (a.leadMs - SILENCE_MARGIN_MS).coerceAtLeast(0).toFloat()
+    val tail = (dur - a.tailMs + SILENCE_MARGIN_MS).coerceAtMost(dur)
+    val cutLead = lead >= MIN_SILENCE_MS && range.start < lead - 1
+    val cutTail = dur - tail >= MIN_SILENCE_MS && range.endInclusive > tail + 1
+    if ((cutLead || cutTail) && tail - lead > MIN_CLIP_MS) {
+        val what = listOfNotNull(
+            if (cutLead) "${secs(lead - range.start)} of silence at the start" else null,
+            if (cutTail) "${secs(range.endInclusive - tail)} at the end" else null,
+        ).joinToString(" and ")
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.secondaryContainer)
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        ) {
             Text(
-                "Plays ${secs(range.endInclusive - range.start)} of ${secs(dur)}",
+                "This sound has ${what}.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
             )
+            TextButton(onClick = {
+                set(if (cutLead) lead else range.start, if (cutTail) tail else range.endInclusive)
+            }) { Text("Cut silence") }
         }
-        TextButton(onClick = { range = 0f..dur; onChange(0, 0) }, enabled = trimmed) { Text("Reset") }
     }
 }
+
+private const val SILENCE_MARGIN_MS = 10L
+private const val MIN_SILENCE_MS = 30f
+
+/** A trim point typed in seconds. Applied when you press Done or leave the field. */
+@Composable
+private fun SecondsField(label: String, ms: Float, min: Float, max: Float, modifier: Modifier, onCommit: (Float) -> Unit) {
+    var text by remember { mutableStateOf(typedSecs(ms)) }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(ms) { if (!focused) text = typedSecs(ms) }
+    val focus = LocalFocusManager.current
+    fun parse() = text.replace(',', '.').trim().toFloatOrNull()?.let { it * 1000f }
+    fun commit() {
+        val v = parse()
+        if (v != null && v.isFinite()) {
+            val c = v.coerceIn(min, max)
+            onCommit(c)
+            text = typedSecs(c)
+        } else {
+            text = typedSecs(ms)
+        }
+    }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { v -> text = v.filter { it.isDigit() || it == '.' || it == ',' }.take(9) },
+        label = { Text(label) },
+        suffix = { Text("s") },
+        singleLine = true,
+        isError = text.isNotBlank() && parse().let { it == null || it < min - 0.5f || it > max + 0.5f },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+        modifier = modifier.onFocusChanged { f ->
+            if (focused && !f.isFocused) commit()
+            focused = f.isFocused
+        },
+    )
+}
+
+/** Seconds to three decimals, without trailing zeros: 1.25, 0.005, 3. */
+private fun typedSecs(ms: Float): String =
+    String.format(Locale.US, "%.3f", ms / 1000f).trimEnd('0').trimEnd('.')
 
 private fun secs(ms: Float) = "%.2f s".format(ms / 1000f)
 

@@ -37,7 +37,7 @@ val Context.store: Store get() = (applicationContext as SoundboardApp).store
 class Store(private val app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val repo = Repository(app)
-    private val engine = SoundEngine(scope)
+    private val engine = SoundEngine(app, scope)
 
     private val _sounds = MutableStateFlow(repo.loadSounds())
     val sounds: StateFlow<List<Sound>> = _sounds
@@ -54,10 +54,11 @@ class Store(private val app: Application) {
     val busy: StateFlow<Boolean> = _busy
 
     private var saveJob: Job? = null
-    private val peaksCache = HashMap<String, FloatArray>()
+    private val analysisCache = HashMap<String, Analysis>()
 
     init {
         engine.master = _settings.value.masterVolume
+        engine.lowLatency = _settings.value.lowLatency
         scope.launch {
             delay(300)
             _sounds.value.forEach { engine.prime(it, repo.file(it)) }
@@ -76,9 +77,9 @@ class Store(private val app: Application) {
         if (!engine.press(s, repo.file(s), _settings.value)) msg("Can't play “${s.name}”")
     }
 
-    /** Waveform for the trim editor, decoded once per sound. */
-    suspend fun peaks(s: Sound): FloatArray? = peaksCache[s.id]
-        ?: withContext(Dispatchers.IO) { Waveform.peaks(repo.file(s).path) }?.also { peaksCache[s.id] = it }
+    /** Waveform and silence for the trim editor, decoded once per sound. */
+    suspend fun analysis(s: Sound): Analysis? = analysisCache[s.id]
+        ?: withContext(Dispatchers.IO) { Waveform.analyze(repo.file(s).path) }?.also { analysisCache[s.id] = it }
 
     fun stopAll() = engine.stopAll(_settings.value.fade.ms)
 
@@ -145,7 +146,7 @@ class Store(private val app: Application) {
     fun delete(id: String) {
         val s = _sounds.value.firstOrNull { it.id == id } ?: return
         engine.remove(id)
-        peaksCache.remove(id)
+        analysisCache.remove(id)
         _sounds.update { list -> list.filter { it.id != id } }
         persist(now = true)
         scope.launch(Dispatchers.IO) { repo.delete(s) }
@@ -165,6 +166,10 @@ class Store(private val app: Application) {
         val s = change(_settings.value)
         _settings.value = s
         engine.master = s.masterVolume
+        if (engine.lowLatency != s.lowLatency) {
+            engine.lowLatency = s.lowLatency
+            _sounds.value.forEach { engine.prime(it, repo.file(it)) }
+        }
         repo.saveSettings(s)
     }
 
