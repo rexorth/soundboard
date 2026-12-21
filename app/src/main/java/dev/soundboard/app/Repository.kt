@@ -148,6 +148,7 @@ class Repository(private val ctx: Context) {
         .put("id", id).put("name", name).put("file", fileName).put("color", color)
         .put("mode", mode?.name ?: JSONObject.NULL).put("vol", volume.toDouble()).put("loop", loop)
         .put("dur", durationMs).put("size", sizeBytes)
+        .put("ts", trimStartMs).put("te", trimEndMs)
 
     private fun JSONObject.toSound() = Sound(
         id = getString("id"),
@@ -159,5 +160,7 @@ class Repository(private val ctx: Context) {
         loop = optBoolean("loop"),
         durationMs = optLong("dur"),
         sizeBytes = optLong("size"),
+        trimStartMs = optLong("ts"),
+        trimEndMs = optLong("te"),
     )
 }

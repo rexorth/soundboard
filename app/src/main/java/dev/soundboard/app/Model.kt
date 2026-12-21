@@ -31,7 +31,23 @@ data class Sound(
     val loop: Boolean = false,
     val durationMs: Long = 0,
     val sizeBytes: Long = 0,
+    /** Trim points; 0 = not trimmed at that end. Non-destructive: the file is never changed. */
+    val trimStartMs: Long = 0,
+    val trimEndMs: Long = 0,
 )
+
+const val MIN_CLIP_MS = 50L
+
+val Sound.isTrimmed: Boolean
+    get() = durationMs > MIN_CLIP_MS && (playStartMs > 0 || playEndMs < durationMs)
+
+/** Where playback starts, kept inside the file. */
+val Sound.playStartMs: Long
+    get() = if (durationMs <= MIN_CLIP_MS) 0 else trimStartMs.coerceIn(0, durationMs - MIN_CLIP_MS)
+
+/** Where playback ends. */
+val Sound.playEndMs: Long
+    get() = if (trimEndMs >= playStartMs + MIN_CLIP_MS && trimEndMs < durationMs) trimEndMs else durationMs
 
 data class AppSettings(
     val mode: RepressMode = RepressMode.TOGGLE,

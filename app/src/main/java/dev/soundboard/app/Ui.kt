@@ -14,12 +14,23 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +39,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -74,6 +88,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -104,6 +119,8 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -125,7 +142,7 @@ import kotlin.math.roundToInt
 private enum class Tab { SOUNDS, SETTINGS }
 
 @Composable
-fun App(vm: BoardViewModel) {
+fun App(vm: Store) {
     val sounds by vm.sounds.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val playing by vm.playing.collectAsStateWithLifecycle()
@@ -136,6 +153,7 @@ fun App(vm: BoardViewModel) {
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableStateOf(Tab.SOUNDS) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editMode by rememberSaveable { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.importUris(it) }
     val addSounds = { picker.launch(arrayOf("audio/*")) }
@@ -148,6 +166,7 @@ fun App(vm: BoardViewModel) {
         onDispose { view.keepScreenOn = false }
     }
 
+    BackHandler(enabled = editMode && !drawer.isOpen) { editMode = false }
     BackHandler(enabled = drawer.isOpen) {
         if (editingId != null) editingId = null else scope.launch { drawer.close() }
     }
@@ -187,33 +206,22 @@ fun App(vm: BoardViewModel) {
                         }
                     },
                     actions = {
-                        if (playing.isNotEmpty()) {
-                            Text(
-                                "${playing.size} playing",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(end = 8.dp),
-                            )
-                        }
-                        Button(
-                            onClick = vm::stopAll,
-                            enabled = playing.isNotEmpty(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.onSurface,
-                                contentColor = MaterialTheme.colorScheme.surface,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            modifier = Modifier.padding(end = 12.dp),
-                        ) {
-                            Icon(AppIcons.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Stop all")
+                        if (sounds.isNotEmpty()) {
+                            if (editMode) {
+                                FilledIconButton(onClick = { editMode = false }, modifier = Modifier.padding(end = 8.dp)) {
+                                    Icon(Icons.Filled.Check, contentDescription = "Done editing")
+                                }
+                            } else {
+                                IconButton(onClick = { editMode = true }, modifier = Modifier.padding(end = 8.dp)) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "Edit board")
+                                }
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 )
             },
+            bottomBar = { StopBar(count = playing.size, onStop = vm::stopAll) },
             snackbarHost = { SnackbarHost(snackbar) },
         ) { inner ->
             Box(Modifier.fillMaxSize().padding(top = inner.calculateTopPadding())) {
@@ -225,8 +233,10 @@ fun App(vm: BoardViewModel) {
                         settings = settings,
                         playing = playing,
                         bottom = inner.calculateBottomPadding(),
+                        editMode = editMode,
                         onPress = vm::press,
                         onEdit = ::edit,
+                        onMove = vm::moveTo,
                         onAdd = addSounds,
                     )
                 }
@@ -238,49 +248,162 @@ fun App(vm: BoardViewModel) {
 
 /* ---------------- main board ---------------- */
 
+/** Full-width "Stop all" along the bottom, within thumb reach. */
+@Composable
+private fun StopBar(count: Int, onStop: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Button(
+            onClick = onStop,
+            enabled = count > 0,
+            shape = RoundedCornerShape(16.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.onSurface,
+                contentColor = MaterialTheme.colorScheme.surface,
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+        ) {
+            Icon(AppIcons.Stop, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (count > 0) "Stop all · $count playing" else "Nothing playing",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp,
+            )
+        }
+    }
+}
+
 @Composable
 private fun Board(
     sounds: List<Sound>,
     settings: AppSettings,
     playing: Map<String, PlayInfo>,
     bottom: androidx.compose.ui.unit.Dp,
+    editMode: Boolean,
     onPress: (String) -> Unit,
     onEdit: (String) -> Unit,
+    onMove: (String, Int) -> Unit,
     onAdd: () -> Unit,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(settings.padSize.minDp.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottom + 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        items(sounds, key = { it.id }) { s ->
-            Pad(
-                sound = s,
-                info = playing[s.id],
-                mode = s.mode ?: settings.mode,
-                size = settings.padSize,
-                touchDown = settings.playOnTouchDown,
-                haptics = settings.haptics,
-                onPress = { onPress(s.id) },
-                onEdit = { onEdit(s.id) },
-                modifier = Modifier.animateItem(),
+    val grid = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val inset = with(density) { 5.dp.toPx() }
+    val edge = with(density) { 72.dp.toPx() }
+    val bottomPx = with(density) { bottom.toPx() }
+
+    // Hold-and-drag reordering in edit mode. Positions are in the grid's viewport coordinates.
+    var dragKey by remember { mutableStateOf<String?>(null) }
+    var dragPos by remember { mutableStateOf(Offset.Zero) }
+    var grab by remember { mutableStateOf(Offset.Zero) }
+    var lastDragEnd by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(editMode) { if (!editMode) dragKey = null }
+
+    fun itemAt(p: Offset, except: String) = grid.layoutInfo.visibleItemsInfo.firstOrNull {
+        it.key != except && it.key != "add" &&
+            p.x >= it.offset.x && p.x <= it.offset.x + it.size.width &&
+            p.y >= it.offset.y && p.y <= it.offset.y + it.size.height
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        if (editMode) {
+            Text(
+                "Tap a pad to edit it. Hold and drag to move it.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
             )
         }
-        item(key = "add") {
-            Box(
-                Modifier
-                    .aspectRatio(1f)
-                    .padding(5.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .border(2.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(22.dp))
-                    .clickable(onClick = onAdd),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Filled.Add, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Add sounds", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        LazyVerticalGrid(
+            state = grid,
+            columns = GridCells.Adaptive(settings.padSize.minDp.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottom + 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            items(sounds, key = { it.id }) { s ->
+                val lifted = s.id == dragKey
+                val drag = if (!editMode) Modifier else Modifier.pointerInput(s.id) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { local ->
+                            val info = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == s.id }
+                            if (info != null) {
+                                grab = local + Offset(inset, inset)
+                                dragPos = Offset(info.offset.x.toFloat(), info.offset.y.toFloat()) + grab
+                                dragKey = s.id
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            }
+                        },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            if (dragKey == s.id) {
+                                dragPos += amount
+                                itemAt(dragPos, s.id)?.let { onMove(s.id, it.index) }
+                                val h = grid.layoutInfo.viewportSize.height
+                                when {
+                                    dragPos.y > h - bottomPx - edge -> scope.launch { grid.scrollBy(28f) }
+                                    dragPos.y < edge -> scope.launch { grid.scrollBy(-28f) }
+                                }
+                            }
+                        },
+                        onDragEnd = { dragKey = null; lastDragEnd = SystemClock.uptimeMillis() },
+                        onDragCancel = { dragKey = null; lastDragEnd = SystemClock.uptimeMillis() },
+                    )
+                }
+                Pad(
+                    sound = s,
+                    info = playing[s.id],
+                    mode = s.mode ?: settings.mode,
+                    size = settings.padSize,
+                    touchDown = settings.playOnTouchDown,
+                    haptics = settings.haptics,
+                    editMode = editMode,
+                    lifted = lifted,
+                    dragModifier = drag,
+                    canTapEdit = { dragKey == null && SystemClock.uptimeMillis() - lastDragEnd > 300 },
+                    onPress = { onPress(s.id) },
+                    onEdit = { onEdit(s.id) },
+                    modifier = if (lifted) {
+                        Modifier.zIndex(1f).graphicsLayer {
+                            val info = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == s.id }
+                            if (info != null) {
+                                translationX = dragPos.x - grab.x - info.offset.x
+                                translationY = dragPos.y - grab.y - info.offset.y
+                            }
+                            scaleX = 1.07f
+                            scaleY = 1.07f
+                            alpha = 0.95f
+                        }
+                    } else Modifier.animateItem(),
+                )
+            }
+            if (editMode) {
+                item(key = "add") {
+                    Box(
+                        Modifier
+                            .animateItem()
+                            .aspectRatio(1f)
+                            .padding(5.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .border(2.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(22.dp))
+                            .clickable(onClick = onAdd),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Filled.Add, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Add sounds", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                        }
+                    }
                 }
             }
         }
@@ -295,6 +418,10 @@ private fun Pad(
     size: PadSize,
     touchDown: Boolean,
     haptics: Boolean,
+    editMode: Boolean,
+    lifted: Boolean,
+    dragModifier: Modifier,
+    canTapEdit: () -> Boolean,
     onPress: () -> Unit,
     onEdit: () -> Unit,
     modifier: Modifier = Modifier,
@@ -328,7 +455,14 @@ private fun Pad(
         }
     }
 
-    val gesture = if (touchDown) {
+    val gesture = if (editMode) {
+        // Edit mode: tap opens the sound's settings; hold and drag (handled by the board) moves it.
+        dragModifier.clickable(
+            interactionSource = source,
+            indication = ripple(color = fg),
+            onClickLabel = "Edit",
+        ) { if (canTapEdit()) onEdit() }
+    } else if (touchDown) {
         Modifier.pointerInput(Unit) {
             detectTapGestures(
                 onPress = {
@@ -356,6 +490,7 @@ private fun Pad(
             .aspectRatio(1f)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .then(if (info != null) Modifier.border(3.dp, bg, RoundedCornerShape(27.dp)) else Modifier)
+            .then(if (lifted) Modifier.shadow(12.dp, RoundedCornerShape(27.dp)) else Modifier)
             .padding(5.dp)
             .clip(RoundedCornerShape(22.dp))
             .background(bg)
@@ -364,6 +499,13 @@ private fun Pad(
     ) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Color.Black.copy(alpha = 0.2f)))
         CompositionLocalProvider(LocalContentColor provides fg) {
+            if (editMode) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp).clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.Edit, null, Modifier.size(16.dp), tint = Color.White) }
+            }
             Text(
                 sound.name,
                 color = fg,
@@ -372,7 +514,7 @@ private fun Pad(
                 fontWeight = FontWeight.Bold,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.TopStart).padding(size.padDp.dp),
+                modifier = Modifier.align(Alignment.TopStart).padding(size.padDp.dp).padding(end = if (editMode) 28.dp else 0.dp),
             )
             Row(
                 Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(size.padDp.dp),
@@ -447,7 +589,7 @@ private fun EmptyBoard(onAdd: () -> Unit, onDemo: () -> Unit, busy: Boolean) {
 
 @Composable
 private fun DrawerContent(
-    vm: BoardViewModel,
+    vm: Store,
     sounds: List<Sound>,
     settings: AppSettings,
     tab: Tab,
@@ -514,7 +656,7 @@ private fun SoundList(sounds: List<Sound>, settings: AppSettings, onAdd: () -> U
             }
             item {
                 Text(
-                    "Tip: long-press a pad to edit it.",
+                    "Tip: tap the pencil at the top to edit or rearrange pads. Long-pressing a pad also opens its settings.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 16.dp, horizontal = 8.dp),
@@ -525,7 +667,7 @@ private fun SoundList(sounds: List<Sound>, settings: AppSettings, onAdd: () -> U
 }
 
 @Composable
-private fun SoundEditor(vm: BoardViewModel, sound: Sound, index: Int, count: Int, settings: AppSettings, onBack: () -> Unit) {
+private fun SoundEditor(vm: Store, sound: Sound, index: Int, count: Int, settings: AppSettings, onBack: () -> Unit) {
     var name by remember(sound.id) { mutableStateOf(sound.name) }
     var confirmDelete by remember { mutableStateOf(false) }
     val update = { change: (Sound) -> Sound -> vm.updateSound(sound.id, change) }
@@ -582,6 +724,9 @@ private fun SoundEditor(vm: BoardViewModel, sound: Sound, index: Int, count: Int
         }
         SwitchRow("Loop", "Repeat until stopped", sound.loop) { v -> update { it.copy(loop = v) } }
 
+        SectionLabel("Trim")
+        TrimEditor(vm, sound) { from, to -> update { it.copy(trimStartMs = from, trimEndMs = to) } }
+
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { vm.press(sound.id) }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
@@ -627,7 +772,7 @@ private fun SoundEditor(vm: BoardViewModel, sound: Sound, index: Int, count: Int
 }
 
 @Composable
-private fun SettingsPanel(vm: BoardViewModel, settings: AppSettings, sounds: List<Sound>) {
+private fun SettingsPanel(vm: Store, settings: AppSettings, sounds: List<Sound>) {
     var confirmClear by remember { mutableStateOf(false) }
     val set = vm::updateSettings
 
@@ -689,6 +834,93 @@ private fun SettingsPanel(vm: BoardViewModel, settings: AppSettings, sounds: Lis
             },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/* ---------------- trim editor ---------------- */
+
+@Composable
+private fun TrimEditor(vm: Store, sound: Sound, onChange: (Long, Long) -> Unit) {
+    val dur = sound.durationMs.toFloat()
+    if (dur <= MIN_CLIP_MS) {
+        Text("This sound is too short to trim.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    var peaks by remember(sound.id) { mutableStateOf<FloatArray?>(null) }
+    var loading by remember(sound.id) { mutableStateOf(true) }
+    LaunchedEffect(sound.id) {
+        peaks = vm.peaks(sound)
+        loading = false
+    }
+    var range by remember(sound.id) {
+        mutableStateOf(sound.playStartMs.toFloat()..sound.playEndMs.toFloat())
+    }
+    val trimmed = range.start > 0f || range.endInclusive < dur
+
+    Waveform(
+        peaks = peaks,
+        loading = loading,
+        from = range.start / dur,
+        to = range.endInclusive / dur,
+        modifier = Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 10.dp),
+    )
+    RangeSlider(
+        value = range,
+        onValueChange = { r ->
+            var a = r.start
+            var b = r.endInclusive
+            if (b - a < MIN_CLIP_MS) {
+                if (a != range.start) a = b - MIN_CLIP_MS else b = a + MIN_CLIP_MS
+            }
+            range = a.coerceAtLeast(0f)..b.coerceAtMost(dur)
+            onChange(range.start.toLong(), if (range.endInclusive >= dur) 0 else range.endInclusive.toLong())
+        },
+        valueRange = 0f..dur,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text("Start ${secs(range.start)} · End ${secs(range.endInclusive)}", style = MaterialTheme.typography.bodySmall)
+            Text(
+                "Plays ${secs(range.endInclusive - range.start)} of ${secs(dur)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        TextButton(onClick = { range = 0f..dur; onChange(0, 0) }, enabled = trimmed) { Text("Reset") }
+    }
+}
+
+private fun secs(ms: Float) = "%.2f s".format(ms / 1000f)
+
+@Composable
+private fun Waveform(peaks: FloatArray?, loading: Boolean, from: Float, to: Float, modifier: Modifier) {
+    val on = MaterialTheme.colorScheme.primary
+    val off = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+    val edge = MaterialTheme.colorScheme.onSurface
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val p = peaks
+            if (p != null && p.isNotEmpty()) {
+                val step = size.width / p.size
+                val bar = (step * 0.7f).coerceAtLeast(1f)
+                p.forEachIndexed { i, v ->
+                    val h = (v * size.height).coerceAtLeast(2f)
+                    val x = i * step
+                    val mid = (i + 0.5f) / p.size
+                    drawRect(
+                        color = if (mid in from..to) on else off,
+                        topLeft = Offset(x, (size.height - h) / 2),
+                        size = Size(bar, h),
+                    )
+                }
+            } else {
+                drawRect(off, topLeft = Offset(0f, size.height / 2 - 1f), size = Size(size.width, 2f))
+            }
+            for (f in listOf(from, to)) {
+                drawRect(edge, topLeft = Offset(f * size.width - 1f, 0f), size = Size(2f, size.height))
+            }
+        }
+        if (loading) Text("Reading sound…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

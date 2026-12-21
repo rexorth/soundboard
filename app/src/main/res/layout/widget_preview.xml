@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/preview_bg" android:orientation="vertical" android:padding="8dp">
+    <TextView android:layout_width="wrap_content" android:layout_height="30dp" android:gravity="center_vertical"
+        android:paddingStart="4dp" android:text="Soundboard" android:textColor="?android:attr/textColorPrimary"
+        android:textSize="15sp" android:textStyle="bold"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:orientation="horizontal">
+        <TextView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:layout_marginEnd="6dp" android:background="@drawable/preview_tile"
+            android:backgroundTint="#FF5A4E" android:padding="8dp" android:text="Ding"
+            android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold"/>
+        <TextView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:layout_marginEnd="6dp" android:background="@drawable/preview_tile"
+            android:backgroundTint="#FFB21E" android:padding="8dp" android:text="Kick"
+            android:textColor="#141414" android:textSize="13sp" android:textStyle="bold"/>
+        <TextView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:layout_marginEnd="6dp" android:background="@drawable/preview_tile"
+            android:backgroundTint="#1FC8B8" android:padding="8dp" android:text="Buzzer"
+            android:textColor="#141414" android:textSize="13sp" android:textStyle="bold"/>
+        <TextView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:layout_marginEnd="0dp" android:background="@drawable/preview_tile"
+            android:backgroundTint="#3D7BFF" android:padding="8dp" android:text="Whoosh"
+            android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold"/>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:orientation="horizontal" android:layout_marginTop="6dp">
+        <TextView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:layout_marginEnd="6dp" android:background="@drawable/preview_tile"
+            android:backgroundTint="#8B5CF6" android:padding="8dp" android:text="Riser"
+            android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold"/>
+        <TextView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:layout_marginEnd="6dp" android:background="@drawable/preview_tile"
+            android:backgroundTint="#FF4FA3" android:padding="8dp" android:text="Chord"
+            android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold"/>
+        <TextView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:layout_marginEnd="6dp" android:background="@drawable/preview_tile"
+            android:backgroundTint="#A3E635" android:padding="8dp" android:text="Clap"
+            android:textColor="#141414" android:textSize="13sp" android:textStyle="bold"/>
+        <TextView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:layout_marginEnd="0dp" android:background="@drawable/preview_tile"
+            android:backgroundTint="#FF8A3D" android:padding="8dp" android:text="Horn"
+            android:textColor="#141414" android:textSize="13sp" android:textStyle="bold"/>
+    </LinearLayout>
+</LinearLayout>
