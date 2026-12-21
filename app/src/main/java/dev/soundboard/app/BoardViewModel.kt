@@ -1,0 +1,157 @@
+package dev.soundboard.app
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class BoardViewModel(app: Application) : AndroidViewModel(app) {
+    private val repo = Repository(app)
+    private val engine = SoundEngine(viewModelScope)
+
+    private val _sounds = MutableStateFlow(repo.loadSounds())
+    val sounds: StateFlow<List<Sound>> = _sounds
+
+    private val _settings = MutableStateFlow(repo.loadSettings())
+    val settings: StateFlow<AppSettings> = _settings
+
+    val playing: StateFlow<Map<String, PlayInfo>> = engine.playing
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages: SharedFlow<String> = _messages
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy
+
+    private var saveJob: Job? = null
+
+    init {
+        engine.master = _settings.value.masterVolume
+        viewModelScope.launch {
+            delay(300)
+            _sounds.value.forEach { engine.prime(it, repo.file(it)) }
+        }
+    }
+
+    fun press(id: String) {
+        val s = _sounds.value.firstOrNull { it.id == id } ?: return
+        if (!engine.press(s, repo.file(s), _settings.value)) msg("Can't play “${s.name}”")
+    }
+
+    fun stopAll() = engine.stopAll(_settings.value.fade.ms)
+
+    fun importUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _busy.value = true
+            val (added, failed) = repo.importUris(uris, _sounds.value.size)
+            _busy.value = false
+            addAll(added)
+            msg(
+                when {
+                    added.isEmpty() -> "Couldn't read ${if (failed == 1) "that file" else "those files"} as audio"
+                    failed > 0 -> "Added ${plural(added.size)}, skipped $failed unreadable"
+                    else -> "Added ${plural(added.size)}"
+                }
+            )
+        }
+    }
+
+    fun addDemos() {
+        viewModelScope.launch {
+            _busy.value = true
+            val added = repo.createDemos(_sounds.value.size)
+            _busy.value = false
+            addAll(added)
+            msg("Added ${plural(added.size)}")
+        }
+    }
+
+    private fun addAll(added: List<Sound>) {
+        if (added.isEmpty()) return
+        _sounds.update { it + added }
+        persist(now = true)
+        added.forEach { engine.prime(it, repo.file(it)) }
+    }
+
+    fun updateSound(id: String, change: (Sound) -> Sound) {
+        var changed: Sound? = null
+        _sounds.update { list -> list.map { if (it.id == id) change(it).also { n -> changed = n } else it } }
+        changed?.let(engine::update)
+        persist()
+    }
+
+    fun move(id: String, delta: Int) {
+        _sounds.update { list ->
+            val i = list.indexOfFirst { it.id == id }
+            val j = i + delta
+            if (i < 0 || j !in list.indices) list
+            else list.toMutableList().apply { add(j, removeAt(i)) }
+        }
+        persist(now = true)
+    }
+
+    fun delete(id: String) {
+        val s = _sounds.value.firstOrNull { it.id == id } ?: return
+        engine.remove(id)
+        _sounds.update { list -> list.filter { it.id != id } }
+        persist(now = true)
+        viewModelScope.launch(Dispatchers.IO) { repo.delete(s) }
+        msg("Deleted “${s.name}”")
+    }
+
+    fun deleteAll() {
+        val all = _sounds.value
+        all.forEach { engine.remove(it.id) }
+        _sounds.value = emptyList()
+        persist(now = true)
+        viewModelScope.launch(Dispatchers.IO) { all.forEach(repo::delete) }
+        msg("All sounds removed")
+    }
+
+    fun updateSettings(change: (AppSettings) -> AppSettings) {
+        val s = change(_settings.value)
+        _settings.value = s
+        engine.master = s.masterVolume
+        repo.saveSettings(s)
+    }
+
+    /** Write any pending change now (called when the app goes to the background). */
+    fun flush() {
+        if (saveJob?.isActive == true) {
+            saveJob?.cancel()
+            val snapshot = _sounds.value
+            CoroutineScope(Dispatchers.IO).launch { repo.saveSounds(snapshot) }
+        }
+    }
+
+    private fun persist(now: Boolean = false) {
+        saveJob?.cancel()
+        val snapshot = _sounds.value
+        saveJob = viewModelScope.launch(Dispatchers.IO) {
+            if (!now) delay(300)
+            repo.saveSounds(snapshot)
+        }
+    }
+
+    private fun msg(m: String) {
+        _messages.tryEmit(m)
+    }
+
+    private fun plural(n: Int) = if (n == 1) "1 sound" else "$n sounds"
+
+    override fun onCleared() {
+        flush()
+        engine.release()
+    }
+}
