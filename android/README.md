@@ -18,7 +18,15 @@ Needs JDK 17+ and the Android SDK (or open this folder in Android Studio).
 ./gradlew installDebug        # install on a connected device
 ```
 
-The release build is signed with the local debug key so it can be sideloaded.
-An APK built on another machine has a different key, so Android won't install it over
-this one without uninstalling first (which deletes the app's sounds). Set up your own signing
-config in `app/build.gradle.kts` before publishing to Google Play.
+## Signing key
+
+Android only installs an update over an existing install if both are signed with the same key.
+The key isn't in this repository (it's public). To build APKs that update the installed app,
+put these two files (kept privately) in this `android/` folder:
+
+- `soundboard.keystore`
+- `keystore.properties`
+
+Both are git-ignored. Without them, release builds are signed with your machine's debug key,
+and Android won't install them over the existing app without uninstalling it first,
+which deletes its sounds. Set up a separate key of your own before publishing to Google Play.

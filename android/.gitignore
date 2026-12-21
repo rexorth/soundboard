@@ -4,3 +4,7 @@ local.properties
 .idea/
 *.iml
 .kotlin/
+# signing key: kept out of the (public) repository
+*.keystore
+*.jks
+keystore.properties
