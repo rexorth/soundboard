@@ -4,9 +4,14 @@ on:
   push:
     paths: ['android/**', '.github/workflows/android.yml']
   workflow_dispatch:
+    inputs:
+      release:
+        description: Publish the APK as a GitHub release (tag v<versionName>)
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -55,3 +60,18 @@ jobs:
           name: Soundboard-apk
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+      - name: Publish release
+        if: ${{ inputs.release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          cp app/build/outputs/apk/release/app-release.apk "Soundboard-$VERSION.apk"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" "Soundboard-$VERSION.apk" --clobber
+          else
+            gh release create "v$VERSION" "Soundboard-$VERSION.apk" --target "$GITHUB_SHA" \
+              --title "Soundboard $VERSION for Android" \
+              --notes "Open the APK on your phone to install. It updates the installed app and keeps your sounds."
+          fi
