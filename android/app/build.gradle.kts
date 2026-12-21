@@ -16,6 +16,19 @@ android {
         versionName = "1.2"
     }
 
+    signingConfigs {
+        // CI passes the app's signing key in SOUNDBOARD_KEYSTORE, so every build can update
+        // the installed app. Without it, the local debug key is used.
+        System.getenv("SOUNDBOARD_KEYSTORE")?.takeIf { file(it).exists() }?.let { path ->
+            create("shared") {
+                storeFile = file(path)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -23,7 +36,7 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             // Signed with the debug key so the APK can be sideloaded as-is.
             // Replace with your own signing config before publishing to Play.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("shared") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
