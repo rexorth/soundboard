@@ -1,0 +1,24 @@
+# Soundboard for Android
+
+Kotlin + Jetpack Compose (Material 3), MediaPlayer for playback, Jetpack Glance for the widget.
+Min Android 8.0 (API 26).
+
+- **Install**: copy `Soundboard.apk` to your phone and open it (allow installs from that source when asked).
+- **Widget**: long-press your home screen → Widgets → Soundboard. Resize it to show more pads;
+  tapping a pad plays it without opening the app. Sounds started from the widget play through a
+  short-lived foreground service, which shows a "Playing" notification with Stop all.
+- Files you add are copied into the app's private storage, so moving the originals doesn't break pads.
+
+## Build
+
+Needs JDK 17+ and the Android SDK (or open this folder in Android Studio).
+
+```
+./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
+./gradlew installDebug        # install on a connected device
+```
+
+The release build is signed with the local debug key so it can be sideloaded.
+An APK built on another machine has a different key, so Android won't install it over
+this one without uninstalling first (which deletes the app's sounds). Set up your own signing
+config in `app/build.gradle.kts` before publishing to Google Play.
